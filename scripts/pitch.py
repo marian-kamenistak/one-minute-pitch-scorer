@@ -45,6 +45,9 @@ llm llms scala .net c# spring serverless graphql redis elasticsearch spark hadoo
 FILLER = "passionate basically actually really literally synergy synergies journey innovative".split()
 MONEY = re.compile(r"[€$£]|\b(eur|euro|euros|usd|dollars?|gbp|pounds|czk|kč|korun|pln|złotych|chf)\b", re.I)
 NUMBER = re.compile(r"\d|\b(million|millions|billion|thousand|hundred|percent|half|double|doubled|tripled|twice)\b|%", re.I)
+# "Thank you (to my team)", "thanks to you all", "That is all, thanks" are a thank-you close;
+# "thanks to years of mentoring" means "because of" and is not.
+THANK_YOU = re.compile(r"\bthank[\s-]+you\b|\bthanks\b(?!\s+to\b(?!\s+(?:you|everyone|everybody|all|the team|my team)\b))", re.I)
 CV_MARKERS = re.compile(r"\b(years of experience|\d+ years in|started as|then moved to|graduated|my career)\b", re.I)
 
 
@@ -88,8 +91,10 @@ def stats(text, seconds=None):
     out.append("FILLER " + (", ".join("%s x%d" % (x, counts[x]) for x in fill) if fill else "none"))
     tech = {}
     for x in lower:
-        if x in TECH:
-            tech[x] = tech.get(x, 0) + 1
+        # a listed word as a whole, otherwise each hyphen part: "microservices-based", "k8s-native"
+        for part in ([x] if x in TECH else x.split("-")):
+            if part in TECH:
+                tech[part] = tech.get(part, 0) + 1
     out.append("TECH WORDS %d%s" % (sum(tech.values()), (": " + ", ".join("%s x%d" % (k, v) for k, v in tech.items())) if tech else ""))
     sents = sentences_of(text)
     first = sents[0] if sents else ""
@@ -102,7 +107,7 @@ def stats(text, seconds=None):
     out.append("NUMBERS in %d of %d sentences; MONEY in %d%s" % (len(nums), len(sents), len(money),
                (" · first number in sentence %d" % (sents.index(nums[0]) + 1)) if nums else ""))
     last = sents[-1] if sents else ""
-    close = "question" if last.endswith("?") else ("thank-you" if re.search(r"thank", last, re.I) else "statement")
+    close = "question" if last.endswith("?") else ("thank-you" if THANK_YOU.search(last) else "statement")
     out.append("CLOSE %s: \"%s\"" % (close, last[:120]))
     if sents:
         longest = max(sents, key=lambda s: len(words_of(s)))
@@ -194,6 +199,10 @@ def selftest():
     assert "MONEY in 1" in st and "CLOSE question" in st, st
     st2 = stats("I'm a senior engineer, 8 years, Java, Kotlin, Kubernetes, AWS. I am passionate about code.")
     assert "abbreviation in the opener: AWS" in st2 and "REPEATED none" in st2 and "FILLER passionate x1" in st2, st2
+    st3 = stats("I designed a microservices-based system on Kafka. I share what I know thanks to years of mentoring.")
+    assert "TECH WORDS 2: microservices x1, kafka x1" in st3 and "CLOSE statement" in st3, st3
+    assert "CLOSE thank-you" in stats("I built a platform. Thank you for listening.")
+    assert "CLOSE thank-you" in stats("I built a platform. That is all, thanks.")
     assert "LENGTH under 40 s" in stats(txt)
     assert "LENGTH over 90 s" in stats(" ".join(["word"] * 260))
     assert "TIME 60 s as recorded (130 words a minute)" in stats(" ".join(["word"] * 130), 60)
